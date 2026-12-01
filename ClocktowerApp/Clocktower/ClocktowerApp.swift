@@ -15,26 +15,30 @@ struct ClocktowerApp: App {
 
 struct GameScreen: View {
     @StateObject private var controller = GameController()
-    @State private var typing = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var keyboardUp = false
+
+    /// Upright phone: circle on top, panels below, bar at the bottom.
+    private var portrait: Bool { verticalSizeClass != .compact }
+    private var showBar: Bool { portrait && controller.inGame && !keyboardUp }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // The game shrinks to sit above the typing bar and keyboard,
-                // so you can keep watching while you type.
                 GameWebView(url: gameAddress, controller: controller)
-                    .ignoresSafeArea(.container, edges: typing ? [] : .bottom)
+                    .ignoresSafeArea(.container, edges: showBar ? [] : .bottom)
 
-                if typing {
-                    QuickChatBar(controller: controller, isShowing: $typing)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                if showBar {
+                    BottomBar(controller: controller)
+                        .transition(.move(edge: .bottom))
                 }
             }
 
-            if !typing {
-                FloatingButtons(controller: controller, typing: $typing)
+            // Sideways there's no room for the bar: keep just a floating Mute button.
+            if !portrait && controller.micState != .none {
+                FloatingMute(controller: controller)
             }
 
             if let toast = controller.toast {
@@ -54,6 +58,13 @@ struct GameScreen: View {
             }
         }
         .preferredColorScheme(.dark)
+        .animation(.easeOut(duration: 0.2), value: showBar)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardUp = false
+        }
         .onAppear {
             // Keep the screen awake while waiting through the night phase.
             UIApplication.shared.isIdleTimerDisabled = true
@@ -61,127 +72,128 @@ struct GameScreen: View {
     }
 }
 
-/// Big, easy-to-hit Chat and Mute buttons on the right edge of the screen.
-/// Drag them up or down if they cover something.
-struct FloatingButtons: View {
+/// The row of buttons along the bottom. Each one opens one of the game's panels in the
+/// space under the circle; tap it again to close it.
+struct BottomBar: View {
     @ObservedObject var controller: GameController
-    @Binding var typing: Bool
-    @AppStorage("buttonsHeight") private var savedPosition: Double = 0.55
-    @GestureState private var dragOffset: CGFloat = 0
 
     var body: some View {
-        GeometryReader { geo in
-            VStack(spacing: 12) {
-                RoundButton(symbol: "bubble.left.and.bubble.right.fill", tint: .white, label: "Chat")
-                    .onTapGesture {
-                        Task {
-                            _ = await controller.openChat()
-                            withAnimation(.easeOut(duration: 0.2)) { typing = true }
-                        }
-                    }
-                    .onLongPressGesture(minimumDuration: 1.5) {
-                        Task { await controller.copyChatReport() }
-                    }
-
-                if controller.micState != .none {
-                    let muted = controller.micState == .muted
-                    RoundButton(symbol: muted ? "mic.slash.fill" : "mic.fill",
-                                tint: muted ? .red : .green,
-                                label: muted ? "Unmute microphone" : "Mute microphone")
-                        .onTapGesture { controller.toggleMute() }
+        HStack(spacing: 0) {
+            BarButton(title: "Chat", symbol: "bubble.left.and.bubble.right.fill",
+                      selected: controller.openPanel == "text", badge: controller.unread) {
+                controller.toggle("text")
+            }
+            BarButton(title: "Voice", symbol: "person.wave.2.fill",
+                      selected: controller.openPanel == "voice") {
+                controller.toggle("voice")
+            }
+            if controller.available.contains("character") {
+                BarButton(title: "Characters", symbol: "list.bullet.rectangle.portrait.fill",
+                          selected: controller.openPanel == "character") {
+                    controller.toggle("character")
                 }
             }
-            .padding(6)
-            .background(.ultraThinMaterial.opacity(0.6), in: Capsule())
-            .position(x: geo.size.width - 38,
-                      y: clampedY(in: geo.size.height))
-            .gesture(
-                DragGesture(minimumDistance: 8)
-                    .updating($dragOffset) { value, state, _ in state = value.translation.height }
-                    .onEnded { value in
-                        let newY = savedPosition * geo.size.height + value.translation.height
-                        savedPosition = min(max(newY / geo.size.height, 0.15), 0.85)
-                    }
-            )
+            if controller.available.contains("firstnight") || controller.available.contains("othernight") {
+                let first = controller.openPanel == "firstnight"
+                let other = controller.openPanel == "othernight"
+                BarButton(title: other ? "Other Nights" : first ? "First Night" : "Night",
+                          symbol: "moon.stars.fill", selected: first || other) {
+                    controller.toggle("night")
+                }
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                    controller.toggle("night-swap")
+                })
+            }
+            // NPCs and Bluffs aren't here: they sit in strips right under the circle.
+            if controller.micState != .none {
+                let muted = controller.micState == .muted
+                BarButton(title: muted ? "Muted" : "Mute",
+                          symbol: muted ? "mic.slash.fill" : "mic.fill",
+                          selected: false,
+                          tint: muted ? .red : .green) {
+                    controller.toggleMute()
+                }
+            }
+            // The game's own top-right controls: sound, mic, user list and the cog menu.
+            BarButton(title: "Settings", symbol: "gearshape.fill",
+                      selected: controller.openPanel == "settings") {
+                controller.toggle("settings")
+            }
         }
-    }
-
-    private func clampedY(in height: CGFloat) -> CGFloat {
-        let y = savedPosition * height + dragOffset
-        return min(max(y, height * 0.15), height * 0.85)
+        .padding(.horizontal, 4)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
+        .background(Color(red: 0.05, green: 0.03, blue: 0.08))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(red: 0.68, green: 0.5, blue: 0.88).opacity(0.35)).frame(height: 1)
+        }
     }
 }
 
-struct RoundButton: View {
+struct BarButton: View {
+    let title: String
     let symbol: String
-    let tint: Color
-    let label: String
+    let selected: Bool
+    var badge: Int = 0
+    var tint: Color? = nil
+    let action: () -> Void
+
+    private let gold = Color(red: 1, green: 0.68, blue: 0)
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 22, weight: .semibold))
-            .foregroundStyle(tint)
-            .frame(width: 52, height: 52)
-            .background(Color.black.opacity(0.55), in: Circle())
-            .contentShape(Circle())
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(.isButton)
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 21, weight: .semibold))
+                    .frame(height: 26)
+                    .overlay(alignment: .topTrailing) {
+                        if badge > 0 {
+                            Text(badge > 99 ? "99+" : "\(badge)")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .frame(minWidth: 18, minHeight: 18)
+                                .background(Color.red, in: Capsule())
+                                .offset(x: 12, y: -6)
+                        }
+                    }
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(tint ?? (selected ? gold : Color.white.opacity(0.75)))
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// The app's own typing bar. Messages you send here go into the game's chat.
-struct QuickChatBar: View {
+/// Sideways only: a small round Mute button on the right edge.
+struct FloatingMute: View {
     @ObservedObject var controller: GameController
-    @Binding var isShowing: Bool
-    @State private var text = ""
-    @State private var sending = false
-    @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button {
-                close()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(width: 40, height: 40)
+        let muted = controller.micState == .muted
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(muted ? .red : .green)
+                    .frame(width: 52, height: 52)
+                    .background(Color.black.opacity(0.6), in: Circle())
+                    .contentShape(Circle())
+                    .onTapGesture { controller.toggleMute() }
+                    .accessibilityLabel(muted ? "Unmute microphone" : "Mute microphone")
+                    .accessibilityAddTraits(.isButton)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 24)
             }
-            .accessibilityLabel("Close typing bar")
-
-            TextField("Message the town…", text: $text)
-                .focused($focused)
-                .submitLabel(.send)
-                .onSubmit(send)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.white.opacity(0.12), in: Capsule())
-
-            Button(action: send) {
-                Image(systemName: sending ? "hourglass" : "arrow.up.circle.fill")
-                    .font(.system(size: 32))
-            }
-            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || sending)
-            .accessibilityLabel("Send")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.black)
-        .onAppear { focused = true }
-    }
-
-    private func send() {
-        let message = text
-        guard !message.trimmingCharacters(in: .whitespaces).isEmpty, !sending else { return }
-        sending = true
-        Task {
-            if await controller.send(message) { text = "" }
-            sending = false
-            focused = true // keep the keyboard up for the next message
-        }
-    }
-
-    private func close() {
-        focused = false
-        withAnimation(.easeOut(duration: 0.2)) { isShowing = false }
     }
 }

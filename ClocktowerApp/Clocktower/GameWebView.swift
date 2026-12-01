@@ -13,6 +13,7 @@ struct GameWebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .default() // stay logged in between launches
+        GameController.install(in: config, controller: controller)
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.uiDelegate = context.coordinator
@@ -21,8 +22,15 @@ struct GameWebView: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = .black
         webView.scrollView.backgroundColor = .black
+        // The page lays itself out to fit the screen; don't let it slide around under the keyboard.
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
         context.coordinator.mainWebView = webView
         controller.webView = webView
+        #if targetEnvironment(simulator)
+        DevBridge.start(webView)
+        #endif
 
         webView.load(URLRequest(url: url))
         return webView
