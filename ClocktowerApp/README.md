@@ -12,6 +12,22 @@ full-screen, like a real app:
 
 It's still the real game, so you play with the same account and friends as on your Mac.
 
+## The Chat and Mute buttons
+
+On the right side of the screen there are big round buttons. **Drag them up or down** if
+they cover something.
+
+- **💬 Chat**: opens the game's chat for you and shows a typing bar at the bottom.
+  The game shrinks to sit above the keyboard, so you can keep watching while you type.
+  Press **Send** (or the blue arrow) and your message goes into the game's chat.
+  Tap **⌄** to put the keyboard away.
+- **🎤 Mute**: appears once voice chat is on. Tap to mute (turns red), tap again to unmute.
+  It mutes your microphone directly, so you don't need to open the voice box.
+
+**If Chat doesn't work:** press and **hold** the Chat button for 2 seconds. It copies a
+short description of the game's chat. Paste it to Claude and the button can be fixed
+for you.
+
 ## How to put it on your iPhone (about 20 minutes the first time)
 
 You need your **Mac**, your **iPhone**, and a **charging cable** that connects them.

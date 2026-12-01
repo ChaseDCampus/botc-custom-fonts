@@ -4,6 +4,7 @@ import WebKit
 /// Shows the game website full-screen, with no browser address bar or tabs.
 struct GameWebView: UIViewRepresentable {
     let url: URL
+    let controller: GameController
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -21,6 +22,7 @@ struct GameWebView: UIViewRepresentable {
         webView.backgroundColor = .black
         webView.scrollView.backgroundColor = .black
         context.coordinator.mainWebView = webView
+        controller.webView = webView
 
         webView.load(URLRequest(url: url))
         return webView
